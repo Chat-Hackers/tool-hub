@@ -80,8 +80,9 @@ export async function getRoomEvents(roomId: string, since: Temporal.Instant) {
     return events;
 }
 
-export async function pollRoomLive(roomId: string, since: Temporal.Instant) {
-    const liveResponse = await fetch(`${VITE_HUB_URL}/api/room/live?roomId=${roomId}&since=${since.toString()}`);
+export async function pollRoomLive(roomId: string, after?: string) {
+    const afterQuery = after ? `&after=${encodeURIComponent(after)}` : "";
+    const liveResponse = await fetch(`${VITE_HUB_URL}/api/room/live?roomId=${roomId}${afterQuery}`);
     const liveResult = await liveResponse.json();
 
     return liveResult;

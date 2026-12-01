@@ -1,6 +1,5 @@
 import { useSearchParams } from "react-router";
-import { useEffect, useState, useRef } from "react";
-import { Temporal } from "@js-temporal/polyfill";
+import { useEffect, useState } from "react";
 import { type Room, type MatrixEvent, Tool } from "../types";
 import { Wrench, ChartColumnBig, MessagesSquare } from "lucide-react";
 import {
@@ -12,7 +11,7 @@ import {
   pollRoomLive,
 } from "./requests";
 import Toggle from "./common/Toggle";
-import Message, { AudioMessage, ImageMessage } from "./common/Message";
+import Chat from "./chat/Chat";
 import Stats from "./stats/Stats";
 import Validation from "./Validation";
 
@@ -24,7 +23,6 @@ export default function Dashboard() {
   const [tools, setTools] = useState<Tool[]>([]);
   const [room, setRoom] = useState<Room>();
   const [nav, setNav] = useState<"tools" | "chat" | "stats">("tools");
-  const chatRef = useRef<HTMLDivElement>(null);
   const [isDesktop, setIsDesktop] = useState(window.innerWidth > 1200);
 
   async function loadToolUseSetting(roomId: string) {
@@ -74,20 +72,19 @@ export default function Dashboard() {
 
     let stop = false;
     async function pollLoop() {
-      let since: Temporal.Instant | null = null;
+      // null = wait for snapshot load; cursor = last streamed event_id
+      let after: string | null = null;
       const seen = new Set<string>();
       while (!stop) {
         try {
-          const { events } = await pollRoomLive(roomId!, since ?? new Temporal.Instant(0n));
+          const { events } = await pollRoomLive(roomId!, after ?? undefined);
           if (stop) return;
           const fresh = (events as MatrixEvent[]).filter(
             (event) => !seen.has(event.event_id),
           );
           fresh.forEach((event) => seen.add(event.event_id));
           if (fresh.length > 0) {
-            since = Temporal.Instant.fromEpochMilliseconds(
-              Math.max(...fresh.map((event) => event.origin_server_ts)) + 1,
-            );
+            after = fresh[fresh.length - 1].event_id;
             setRoom((prev) =>
               prev
                 ? {
@@ -118,12 +115,6 @@ export default function Dashboard() {
     };
   }, [roomId]);
 
-  useEffect(() => {
-    if (chatRef.current) {
-      chatRef.current.scrollTop = chatRef.current.scrollHeight;
-    }
-  }, [room, nav]);
-
   const participants: { [key: string]: "join" } = {};
   room &&
     room.timeline
@@ -136,22 +127,22 @@ export default function Dashboard() {
 
   const toolsPanel = (
     <div id="tools-container">
-  {roomId && (
-    <div className="tool-container" id="tooluse-setting">
-      <div className="tool-title-container">
-        <h3 className="tool-title">🔒 Admin-only tools</h3>
-        <Toggle
-          checked={adminOnly}
-          onChange={(value) => setToolUseSetting(roomId, value)}
-        />
-      </div>
-      <p>
-        {adminOnly
-          ? "Only admins can use tools. All users can use tools when off."
-          : "All users can use tools. Only admins can use tools when on."}
-      </p>
-    </div>
-  )}
+      {roomId && (
+        <div className="tool-container" id="tooluse-setting">
+          <div className="tool-title-container">
+            <h3 className="tool-title">🔒 Admin-only tools</h3>
+            <Toggle
+              checked={adminOnly}
+              onChange={(value) => setToolUseSetting(roomId, value)}
+            />
+          </div>
+          <p>
+            {adminOnly
+              ? "Only admins can use tools. All users can use tools when off."
+              : "All users can use tools. Only admins can use tools when on."}
+          </p>
+        </div>
+      )}
       {roomId &&
         tools.map((tool) => (
           <div className="tool-container">
@@ -180,36 +171,7 @@ export default function Dashboard() {
     </div>
   );
 
-  const chatPanel = (
-    <div id="phone" style={{ minHeight: "auto" }}>
-      <h2 id="chat-title">Last 1000 messages</h2>
-      <div id="chat-container" ref={chatRef}>
-        {room &&
-          room.timeline
-            .filter((event) => event.type === "m.room.message")
-            .slice(0, 1000)
-            .reverse()
-            .map((event) =>
-              event.content.msgtype === "m.text" ? (
-                <Message
-                  text={event.content.body}
-                  side={event.sender === room.botId ? "left" : "right"}
-                />
-              ) : event.content.msgtype === "m.audio" ? (
-                <AudioMessage
-                  url={event.content.url}
-                  side={event.sender === room.botId ? "left" : "right"}
-                />
-              ) : event.content.msgtype === "m.image" ? (
-                <ImageMessage
-                  url={event.content.url}
-                  side={event.sender === room.botId ? "left" : "right"}
-                />
-              ) : null,
-            )}
-      </div>
-    </div>
-  );
+  const chatPanel = <Chat room={room} />;
 
   useEffect(() => {
     const handleResize = () => setIsDesktop(window.innerWidth > 1200);
