@@ -80,6 +80,13 @@ export async function getRoomEvents(roomId: string, since: Temporal.Instant) {
     return events;
 }
 
+export async function pollRoomLive(roomId: string, since: Temporal.Instant) {
+    const liveResponse = await fetch(`${VITE_HUB_URL}/api/room/live?roomId=${roomId}&since=${since.toString()}`);
+    const liveResult = await liveResponse.json();
+
+    return liveResult;
+}
+
 export async function getOptOuts(roomId: string) {
     const optOutsResponse = await fetch(`${VITE_HUB_URL}/api/optouts?roomId=${roomId}`);
     const optOuts = await optOutsResponse.json();

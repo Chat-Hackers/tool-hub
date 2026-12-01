@@ -26,8 +26,8 @@ export const login = async () => {
   return loginResult;
 }
 
-export const getSync = async (batch: string | null) => {
-  const syncResponse = await fetch(`${homeserver}/_matrix/client/v3/sync?timeout=5000${batch ? `&since=${batch}` : ""}&set_presence=online`, {
+export const getSync = async (batch: string | null, timeout = 5000) => {
+  const syncResponse = await fetch(`${homeserver}/_matrix/client/v3/sync?timeout=${timeout}${batch ? `&since=${batch}` : ""}&set_presence=online`, {
     headers: {
       Authorization: `Bearer ${access_token}`,
     },

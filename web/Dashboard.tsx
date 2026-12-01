@@ -1,13 +1,15 @@
 import { useSearchParams } from "react-router";
 import { useEffect, useState, useRef } from "react";
+import { Temporal } from "@js-temporal/polyfill";
+import { type Room, type MatrixEvent, Tool } from "../types";
 import { Wrench, ChartColumnBig, MessagesSquare } from "lucide-react";
-import { type Room, Tool } from "../types";
 import {
   getToolUseSetting,
   getTools,
   getRoom,
   postToolActivation,
   postToolUseSetting,
+  pollRoomLive,
 } from "./requests";
 import Toggle from "./common/Toggle";
 import Message, { AudioMessage, ImageMessage } from "./common/Message";
@@ -65,12 +67,56 @@ export default function Dashboard() {
     loadToolUseSetting(roomId);
   }
   useEffect(() => {
-    if (roomId) {
-      loadToolUseSetting(roomId);
-      loadTools(roomId);
-      loadRoom(roomId);
+    if (!roomId) return;
+    loadToolUseSetting(roomId);
+    loadTools(roomId);
+    loadRoom(roomId);
+
+    let stop = false;
+    async function pollLoop() {
+      let since: Temporal.Instant | null = null;
+      const seen = new Set<string>();
+      while (!stop) {
+        try {
+          const { events } = await pollRoomLive(roomId!, since ?? new Temporal.Instant(0n));
+          if (stop) return;
+          const fresh = (events as MatrixEvent[]).filter(
+            (event) => !seen.has(event.event_id),
+          );
+          fresh.forEach((event) => seen.add(event.event_id));
+          if (fresh.length > 0) {
+            since = Temporal.Instant.fromEpochMilliseconds(
+              Math.max(...fresh.map((event) => event.origin_server_ts)) + 1,
+            );
+            setRoom((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    timeline: [
+                      ...fresh.filter(
+                        (event) =>
+                          !prev.timeline.some(
+                            (existing) => existing.event_id === event.event_id,
+                          ),
+                      ),
+                      ...prev.timeline,
+                    ],
+                  }
+                : prev,
+            );
+          }
+        } catch {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          setTimeout(resolve, 2000);
+          await promise;
+        }
+      }
     }
-  }, []);
+    pollLoop();
+    return () => {
+      stop = true;
+    };
+  }, [roomId]);
 
   useEffect(() => {
     if (chatRef.current) {

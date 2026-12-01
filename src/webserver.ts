@@ -5,11 +5,13 @@ import proxy from "express-http-proxy";
 import cors from "cors";
 import { activateModule, deactivateModule } from "./index";
 import { getActiveModulesForRoomId, getAdminTokens, getOptOutsByRoomId, getToolUseSetting, insertToolUseSetting, deleteToolUseSettings, insertAdminToken } from "./duckdb";
-import { getRoomEvents, sendMessage, sendEvent, getMediaUrl, getMedia, fetchEventsSince, getRoomName, kickUser } from "./matrixClientRequests";
+import { getRoomEvents, getSync, sendMessage, sendEvent, getMediaUrl, getMedia, fetchEventsSince, getRoomName, kickUser } from "./matrixClientRequests";
 import { RoomResult } from "../types";
 import { generateThemes } from "./requests";
 
 const { userId } = process.env;
+
+let liveSyncBatch: string | null = null;
 
 export default async function startWebServer(modules) {
     const app = express();
@@ -156,6 +158,38 @@ export default async function startWebServer(modules) {
 
         res.send({ events: filteredEvents, roomName });
     })
+
+    app.get("/api/room/live", async (req, res) => {
+        const { roomId, since } = req.query;
+
+        // long-poll matrix until this room has a new event, or ~25s elapsed
+        const deadline = Date.now() + 25_000;
+        let sawEvent = false;
+        try {
+            while (Date.now() < deadline) {
+                const sync = await getSync(liveSyncBatch);
+                liveSyncBatch = sync.next_batch;
+                const room = sync.rooms?.join?.[roomId as string];
+                if (room?.timeline?.events?.length) {
+                    sawEvent = true;
+                    break;
+                }
+            }
+        }
+        catch (err) {
+            console.log("live poll sync failed:", (err as Error).message);
+        }
+
+        if (!sawEvent && Date.now() >= deadline)
+            return res.send({ events: [] });
+
+        const events = await fetchEventsSince(roomId as string, Temporal.Instant.from(since as string));
+        const optOutsList = (await getOptOutsByRoomId(roomId as string)).map(optOut => optOut.user_id);
+        const filteredEvents = events.filter(event => !optOutsList.includes(event.sender));
+
+        res.send({ events: filteredEvents });
+    })
+
 
     app.post("/api/tools", async (req, res) => {
         const { roomId } = req.query;
