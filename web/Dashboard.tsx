@@ -3,10 +3,11 @@ import { useEffect, useState, useRef } from "react";
 import { Wrench, ChartColumnBig, MessagesSquare } from "lucide-react";
 import { type Room, Tool } from "../types";
 import {
+  getToolUseSetting,
   getTools,
   getRoom,
   postToolActivation,
-  getToolUseSetting,
+  postToolUseSetting,
 } from "./requests";
 import Toggle from "./common/Toggle";
 import Message, { AudioMessage, ImageMessage } from "./common/Message";
@@ -50,6 +51,19 @@ export default function Dashboard() {
     loadTools(roomId);
   }
 
+  async function setToolUseSetting(roomId: string, value: boolean) {
+    const adminCode = searchParams.get("adminCode") || undefined;
+    const result = await postToolUseSetting(roomId, value, adminCode);
+    if (result.adminCode) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("adminCode", result.adminCode);
+        return next;
+      });
+    }
+    setAdminOnly(value);
+    loadToolUseSetting(roomId);
+  }
   useEffect(() => {
     if (roomId) {
       loadToolUseSetting(roomId);
@@ -76,6 +90,22 @@ export default function Dashboard() {
 
   const toolsPanel = (
     <div id="tools-container">
+  {roomId && (
+    <div className="tool-container" id="tooluse-setting">
+      <div className="tool-title-container">
+        <h3 className="tool-title">🔒 Admin-only tools</h3>
+        <Toggle
+          checked={adminOnly}
+          onChange={(value) => setToolUseSetting(roomId, value)}
+        />
+      </div>
+      <p>
+        {adminOnly
+          ? "Only admins can use tools. All users can use tools when off."
+          : "All users can use tools. Only admins can use tools when on."}
+      </p>
+    </div>
+  )}
       {roomId &&
         tools.map((tool) => (
           <div className="tool-container">
