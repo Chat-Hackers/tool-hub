@@ -127,6 +127,14 @@ export async function getOptOutsByRoomId(roomId: string) {
     return optOuts;
 }
 
+export async function getOptOuts() {
+    const selectOptOuts = `SELECT * FROM OptOuts;`;
+    const prepared = await connection.prepare(selectOptOuts);
+    const optOutRows = await prepared.run();
+    const optOuts = await optOutRows.getRowObjects();
+    return optOuts;
+}
+
 export async function insertOptOut(roomId: string, userId: string) {
     const insertOptOut = `INSERT INTO OptOuts (room_id, user_id) VALUES ($1, $2);`;
     const prepared = await connection.prepare(insertOptOut);

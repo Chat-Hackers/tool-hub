@@ -4,18 +4,55 @@ import express from "express";
 import proxy from "express-http-proxy";
 import cors from "cors";
 import { activateModule, deactivateModule } from "./index";
-import { getActiveModulesForRoomId, getAdminTokens, getOptOutsByRoomId, getToolUseSetting, insertToolUseSetting, deleteToolUseSettings, insertAdminToken } from "./duckdb";
-import { getRoomEvents, sendMessage, sendEvent, getMediaUrl, getMedia, fetchEventsSince, getRoomName, kickUser } from "./matrixClientRequests";
-import { RoomResult } from "../types";
+import { getActiveModulesForRoomId, getAdminTokens, getOptOutsByRoomId, getOptOuts, getToolUseSetting, insertToolUseSetting, deleteToolUseSettings, insertAdminToken } from "./duckdb";
+import { getRoomEvents, getSync, sendMessage, sendEvent, getMediaUrl, getMedia, fetchEventsSince, getRoomName, kickUser } from "./matrixClientRequests";
+import { RoomResult, MatrixEvent } from "../types";
 import { generateThemes } from "./requests";
 
 const { userId } = process.env;
+
+let liveSyncBatch: string | null = null;
+const liveRoomBuffers: { [roomId: string]: MatrixEvent[] } = {};
+let optOuts: { room_id: string; user_id: string }[] = [];
+let liveSyncLoopRunning = false;
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+// one background long-poll sync loop fills every room's buffer in stream order;
+// requests just read from the buffers
+function startLiveSyncLoop() {
+    if (liveSyncLoopRunning) return;
+    liveSyncLoopRunning = true;
+    (async () => {
+        while (true) {
+            try {
+                const sync = await getSync(liveSyncBatch);
+                liveSyncBatch = sync.next_batch;
+                for (const roomId of Object.keys(sync.rooms?.join ?? {})) {
+                    const roomBuffer = liveRoomBuffers[roomId] ?? (liveRoomBuffers[roomId] = []);
+                    roomBuffer.push(...(sync.rooms.join[roomId].timeline?.events ?? []));
+                    if (roomBuffer.length > 100) roomBuffer.splice(0, roomBuffer.length - 100);
+                }
+            }
+            catch (err) {
+                console.log("live sync loop failed:", (err as Error).message);
+                await sleep(2000);
+            }
+        }
+    })();
+}
+
+async function refreshOptOuts() {
+    optOuts = (await getOptOuts()) as { room_id: string; user_id: string }[];
+}
 
 export default async function startWebServer(modules) {
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
     app.use(cors())
+    await refreshOptOuts();
+    setInterval(refreshOptOuts, 60_000);
     const routes = [
         "/",
         "/chat",
@@ -156,6 +193,47 @@ export default async function startWebServer(modules) {
 
         res.send({ events: filteredEvents, roomName });
     })
+    app.get("/api/room/live", async (req, res) => {
+        const { roomId, after } = req.query;
+
+        startLiveSyncLoop();
+
+        // stream-order events for this room, buffered from the sync feed
+        const buffer = liveRoomBuffers[roomId as string] ?? (liveRoomBuffers[roomId as string] = []);
+
+        const optOutUserIds = optOuts.filter(optOut => optOut.room_id === roomId).map(optOut => optOut.user_id);
+        const resolveBuffer = (fromIndex: number) => {
+            const events = buffer.slice(fromIndex).filter(event => !optOutUserIds.includes(event.sender));
+            return events.length > 0 ? { events } : null;
+        };
+
+        if (after) {
+            const afterIndex = buffer.findIndex(event => event.event_id === after);
+            if (afterIndex !== -1) {
+                const pending = resolveBuffer(afterIndex + 1);
+                if (pending)
+                    return res.send(pending);
+            }
+            // afterIndex === -1: cursor fell off the ring — wait on the filler loop,
+            // the client dedups and a reload gets a full snapshot
+        }
+
+        // wait until this room's buffer grows past our start point, or ~25s elapsed
+        const startIndex = after
+            ? buffer.findIndex(event => event.event_id === after) + 1
+            : buffer.length;
+        const deadline = Date.now() + 25_000;
+        while (Date.now() < deadline) {
+            const pending = resolveBuffer(startIndex);
+            if (pending)
+                return res.send(pending);
+            await sleep(500);
+        }
+
+        return res.send({ events: [] });
+    })
+
+
 
     app.post("/api/tools", async (req, res) => {
         const { roomId } = req.query;
