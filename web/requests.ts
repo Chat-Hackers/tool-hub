@@ -9,6 +9,20 @@ export async function getToolUseSetting(roomId: string) {
     return toolUseResult;
 }
 
+export async function postToolUseSetting(roomId: string, adminOnly: boolean, adminCode?: string) {
+    const adminCodeQuery = adminCode ? `&adminCode=${adminCode}` : "";
+    const toolUseResponse = await fetch(`${VITE_HUB_URL}/api/tooluse?roomId=${roomId}${adminCodeQuery}`, {
+        method: "POST",
+        body: JSON.stringify({ adminOnly }),
+        headers: {
+            "Content-type": "application/json"
+        }
+    })
+    const toolUseResult = await toolUseResponse.json();
+
+    return toolUseResult;
+}
+
 export async function getTools(roomId: string) {
     const toolsResponse = await fetch(`${VITE_HUB_URL}/api/tools?roomId=${roomId}`);
     const toolsResult = await toolsResponse.json();

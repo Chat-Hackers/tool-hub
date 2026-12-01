@@ -1,8 +1,10 @@
+import crypto from "crypto";
+
 import express from "express";
 import proxy from "express-http-proxy";
 import cors from "cors";
 import { activateModule, deactivateModule } from "./index";
-import { getActiveModulesForRoomId, getAdminTokens, getOptOutsByRoomId, getToolUseSetting } from "./duckdb";
+import { getActiveModulesForRoomId, getAdminTokens, getOptOutsByRoomId, getToolUseSetting, insertToolUseSetting, deleteToolUseSettings, insertAdminToken } from "./duckdb";
 import { getRoomEvents, sendMessage, sendEvent, getMediaUrl, getMedia, fetchEventsSince, getRoomName, kickUser } from "./matrixClientRequests";
 import { RoomResult } from "../types";
 import { generateThemes } from "./requests";
@@ -53,6 +55,30 @@ export default async function startWebServer(modules) {
         const toolUseSetting = await getToolUseSetting(roomId as string);
 
         res.send(toolUseSetting ?? {});
+
+    })
+    app.post("/api/tooluse", async (req, res) => {
+        const { roomId } = req.query;
+        const { adminOnly } = req.body;
+
+        if (typeof adminOnly !== "boolean") {
+            return res.send({ success: false, message: "adminOnly must be a boolean" });
+        }
+
+        if (adminOnly) {
+            await deleteToolUseSettings(roomId as string);
+            await insertToolUseSetting(roomId as string, true);
+
+            let adminCode: string | undefined;
+            if (!req.query.adminCode) {
+                adminCode = crypto.randomBytes(16).toString("base64url");
+                await insertAdminToken(roomId as string, adminCode);
+            }
+            return res.send({ success: true, adminCode });
+        }
+
+        await deleteToolUseSettings(roomId as string);
+        return res.send({ success: true });
     })
 
     app.get("/api/admincode", async (req, res) => {
